@@ -215,7 +215,7 @@ namespace LigaDosBabacasLauncher
             {
                 if (File.Exists(_cfgPath))
                 {
-                    var loaded = _json.Deserialize<LauncherConfig>(File.ReadAllText(_cfgPath, Encoding.UTF8));
+                    var loaded = _json.Deserialize<LauncherConfig>(File.ReadAllText(_cfgPath, Encoding.UTF8).TrimStart('\uFEFF'));
                     if (loaded != null) _cfg = loaded;
                 }
             }
@@ -225,7 +225,7 @@ namespace LigaDosBabacasLauncher
             {
                 if (File.Exists(_statePath))
                 {
-                    var st = _json.Deserialize<InstalledState>(File.ReadAllText(_statePath, Encoding.UTF8));
+                    var st = _json.Deserialize<InstalledState>(File.ReadAllText(_statePath, Encoding.UTF8).TrimStart('\uFEFF'));
                     if (st != null) _installed = st;
                 }
             }
@@ -520,7 +520,7 @@ namespace LigaDosBabacasLauncher
                 }
 
                 string url = _cfg.api_base.TrimEnd('/') + "/repos/" + _cfg.repo + "/releases/latest";
-                string raw = await _http.GetStringAsync(url);
+                string raw = (await _http.GetStringAsync(url)).TrimStart('\uFEFF');
                 var rel = _json.Deserialize<Dictionary<string, object>>(raw);
                 _remoteTag = rel.ContainsKey("tag_name") ? Convert.ToString(rel["tag_name"]) : "";
                 _remoteBody = rel.ContainsKey("body") ? Convert.ToString(rel["body"]) : "";
@@ -541,7 +541,7 @@ namespace LigaDosBabacasLauncher
 
                 if (_remoteAssets.ContainsKey("release_manifest.json"))
                 {
-                    string mraw = await _http.GetStringAsync(_remoteAssets["release_manifest.json"]);
+                    string mraw = (await _http.GetStringAsync(_remoteAssets["release_manifest.json"])).TrimStart('\uFEFF');
                     _remoteManifest = _json.Deserialize<ReleaseManifest>(mraw);
                 }
 

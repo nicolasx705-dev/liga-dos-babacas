@@ -40,8 +40,9 @@ if (-not $SkipExport) {
 }
 
 Write-Host "=== 2. Compilando Launcher atualizado ==="
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $cfgObj = @{ repo = $Repo; api_base = "https://api.github.com"; auto_update = $true }
-$cfgObj | ConvertTo-Json | Set-Content -Encoding UTF8 $cfgPath
+[System.IO.File]::WriteAllText($cfgPath, ($cfgObj | ConvertTo-Json), $utf8NoBom)
 & "$launcherRoot\build_launcher.ps1"
 
 Write-Host "=== 3. Empacotando Runtime + GameData separados ==="
@@ -77,7 +78,7 @@ $manifest = @{
     launcher_asset = "LigaDosBabacas_Launcher.exe"
 }
 $manifestPath = "$stage\release_manifest.json"
-$manifest | ConvertTo-Json | Set-Content -Encoding UTF8 $manifestPath
+[System.IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json), $utf8NoBom)
 
 Write-Host "=== 4. Publicando Release $tag no GitHub ($Repo) ==="
 & gh release create $tag `
