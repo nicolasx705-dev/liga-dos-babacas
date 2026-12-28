@@ -1,0 +1,838 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+namespace LigaDosBabacasLauncher
+{
+    internal static class Program
+    {
+        [STAThread]
+        private static void Main(string[] args)
+        {
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            string shotPath = null;
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (args[i] == "--screenshot" && i + 1 < args.Length)
+                    shotPath = args[i + 1];
+            }
+            Application.Run(new LauncherForm(shotPath));
+        }
+    }
+
+    internal class LauncherConfig
+    {
+        public string repo = "nicolasx705-dev/liga-dos-babacas";
+        public string api_base = "https://api.github.com";
+        public bool auto_update = true;
+    }
+
+    internal class InstalledState
+    {
+        public string version = "";
+        public string runtime_version = "";
+    }
+
+    internal class ReleaseManifest
+    {
+        public string version = "";
+        public string runtime_version = "1";
+        public string changelog = "";
+        public string runtime_asset = "Mono3D_Runtime.zip";
+        public string data_asset = "Mono3D_GameData.zip";
+        public string runtime_sha256 = "";
+        public string data_sha256 = "";
+        public string launcher_version = "1.0.0";
+        public string launcher_asset = "LigaDosBabacas_Launcher.exe";
+    }
+
+    internal class HextechButton : Control
+    {
+        public Color BaseColor = Color.FromArgb(24, 38, 60);
+        public Color HoverColor = Color.FromArgb(36, 58, 92);
+        public Color BorderColor = Color.FromArgb(200, 155, 60);
+        public Color TextColor = Color.FromArgb(240, 232, 210);
+        public bool IsPrimary = false;
+        private bool _hover = false;
+        private bool _down = false;
+
+        public HextechButton()
+        {
+            DoubleBuffered = true;
+            Cursor = Cursors.Hand;
+            Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; _down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { _down = true; Invalidate(); } base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { _down = false; Invalidate(); base.OnMouseUp(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var rect = new Rectangle(0, 0, Width - 1, Height - 1);
+
+            Color cTop, cBot, brd, fg;
+            if (!Enabled)
+            {
+                cTop = Color.FromArgb(26, 32, 44);
+                cBot = Color.FromArgb(18, 22, 32);
+                brd = Color.FromArgb(70, 78, 92);
+                fg = Color.FromArgb(120, 128, 142);
+            }
+            else if (IsPrimary)
+            {
+                cTop = _down ? Color.FromArgb(148, 112, 38) : (_hover ? Color.FromArgb(218, 174, 72) : Color.FromArgb(192, 148, 54));
+                cBot = _down ? Color.FromArgb(110, 82, 24) : (_hover ? Color.FromArgb(164, 122, 38) : Color.FromArgb(136, 98, 28));
+                brd = Color.FromArgb(246, 220, 146);
+                fg = Color.FromArgb(16, 12, 6);
+            }
+            else
+            {
+                cTop = _down ? BaseColor : (_hover ? HoverColor : BaseColor);
+                cBot = Color.FromArgb(Math.Max(0, cTop.R - 10), Math.Max(0, cTop.G - 10), Math.Max(0, cTop.B - 10));
+                brd = _hover ? Color.FromArgb(236, 198, 108) : BorderColor;
+                fg = TextColor;
+            }
+
+            using (var br = new LinearGradientBrush(rect, cTop, cBot, LinearGradientMode.Vertical))
+                g.FillRectangle(br, rect);
+            using (var pen = new Pen(brd, IsPrimary ? 1.8f : 1.2f))
+                g.DrawRectangle(pen, rect);
+
+            TextRenderer.DrawText(g, Text, Font, rect, fg,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        }
+    }
+
+    internal class HextechProgressBar : Control
+    {
+        private float _value = 0f;
+        public float Value
+        {
+            get { return _value; }
+            set { _value = Math.Max(0f, Math.Min(1f, value)); Invalidate(); }
+        }
+
+        public HextechProgressBar()
+        {
+            DoubleBuffered = true;
+            Height = 14;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var rect = new Rectangle(0, 0, Width - 1, Height - 1);
+            using (var bg = new SolidBrush(Color.FromArgb(12, 18, 30)))
+                g.FillRectangle(bg, rect);
+            int fillW = (int)Math.Round((Width - 2) * _value);
+            if (fillW > 0)
+            {
+                var fillRect = new Rectangle(1, 1, fillW, Height - 2);
+                using (var br = new LinearGradientBrush(fillRect,
+                    Color.FromArgb(34, 196, 214), Color.FromArgb(218, 174, 72), LinearGradientMode.Horizontal))
+                    g.FillRectangle(br, fillRect);
+            }
+            using (var pen = new Pen(Color.FromArgb(140, 112, 50), 1f))
+                g.DrawRectangle(pen, rect);
+        }
+    }
+
+    internal class LauncherForm : Form
+    {
+        private const string LAUNCHER_VERSION = "1.0.0";
+        private readonly string _baseDir;
+        private readonly string _gameDir;
+        private readonly string _cfgPath;
+        private readonly string _statePath;
+        private readonly string _shotPath;
+        private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
+        private readonly HttpClient _http;
+
+        private LauncherConfig _cfg = new LauncherConfig();
+        private InstalledState _installed = new InstalledState();
+        private ReleaseManifest _remoteManifest = null;
+        private Dictionary<string, string> _remoteAssets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private string _remoteTag = "";
+        private string _remoteBody = "";
+
+        private Label _lblVersion;
+        private Label _lblBadge;
+        private Label _lblStatus;
+        private Label _lblPct;
+        private TextBox _txtNotes;
+        private HextechProgressBar _bar;
+        private HextechButton _btnPlay;
+        private HextechButton _btnCheck;
+        private HextechButton _btnFolder;
+        private HextechButton _btnRepair;
+
+        private bool _busy = false;
+        private bool _needsInstall = false;
+        private bool _needsUpdate = false;
+        private bool _dragging = false;
+        private Point _dragStart;
+        private CancellationTokenSource _cts = null;
+
+        public LauncherForm(string shotPath)
+        {
+            _shotPath = shotPath;
+            _baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            _gameDir = Path.Combine(_baseDir, "game");
+            _cfgPath = Path.Combine(_baseDir, "launcher_config.json");
+            _statePath = Path.Combine(_gameDir, "installed_version.json");
+
+            _http = new HttpClient();
+            _http.Timeout = TimeSpan.FromMinutes(30);
+            _http.DefaultRequestHeaders.UserAgent.ParseAdd("LigaDosBabacasLauncher/" + LAUNCHER_VERSION);
+            _http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+
+            LoadConfigAndState();
+            BuildUi();
+        }
+
+        private void LoadConfigAndState()
+        {
+            try
+            {
+                if (File.Exists(_cfgPath))
+                {
+                    var loaded = _json.Deserialize<LauncherConfig>(File.ReadAllText(_cfgPath, Encoding.UTF8));
+                    if (loaded != null) _cfg = loaded;
+                }
+            }
+            catch { }
+
+            try
+            {
+                if (File.Exists(_statePath))
+                {
+                    var st = _json.Deserialize<InstalledState>(File.ReadAllText(_statePath, Encoding.UTF8));
+                    if (st != null) _installed = st;
+                }
+            }
+            catch { }
+        }
+
+        private void SaveInstalledState()
+        {
+            Directory.CreateDirectory(_gameDir);
+            File.WriteAllText(_statePath, _json.Serialize(_installed), Encoding.UTF8);
+        }
+
+        private bool HasGameFiles()
+        {
+            return File.Exists(Path.Combine(_gameDir, "Mono3D_Online.exe"))
+                && File.Exists(Path.Combine(_gameDir, "Mono3D_Online.pck"));
+        }
+
+        private void BuildUi()
+        {
+            Text = "Liga dos Babacas — Launcher";
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.CenterScreen;
+            Size = new Size(780, 480);
+            BackColor = Color.FromArgb(9, 15, 26);
+            DoubleBuffered = true;
+
+            // Drag support on top bar
+            MouseDown += (s, e) => { if (e.Button == MouseButtons.Left && e.Y < 76) { _dragging = true; _dragStart = e.Location; } };
+            MouseMove += (s, e) => { if (_dragging) Location = new Point(Location.X + e.X - _dragStart.X, Location.Y + e.Y - _dragStart.Y); };
+            MouseUp += (s, e) => { _dragging = false; };
+
+            // Top window buttons
+            var btnClose = new HextechButton
+            {
+                Text = "✕",
+                Size = new Size(34, 28),
+                Location = new Point(Width - 46, 12),
+                BaseColor = Color.FromArgb(58, 22, 30),
+                HoverColor = Color.FromArgb(148, 36, 48),
+                BorderColor = Color.FromArgb(160, 62, 72),
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
+            };
+            btnClose.Click += (s, e) => { if (_cts != null) _cts.Cancel(); Close(); };
+            Controls.Add(btnClose);
+
+            var btnMin = new HextechButton
+            {
+                Text = "—",
+                Size = new Size(34, 28),
+                Location = new Point(Width - 86, 12),
+                BaseColor = Color.FromArgb(20, 30, 48),
+                HoverColor = Color.FromArgb(36, 52, 78),
+                BorderColor = Color.FromArgb(110, 96, 58),
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
+            };
+            btnMin.Click += (s, e) => WindowState = FormWindowState.Minimized;
+            Controls.Add(btnMin);
+
+            // Header title
+            var lblTitle = new Label
+            {
+                Text = "LIGA DOS BABACAS",
+                ForeColor = Color.FromArgb(242, 212, 134),
+                BackColor = Color.Transparent,
+                Font = new Font("Georgia", 24f, FontStyle.Bold),
+                AutoSize = true,
+                Location = new Point(28, 18)
+            };
+            Controls.Add(lblTitle);
+
+            var lblSub = new Label
+            {
+                Text = "MONO3D ONLINE  •  3V3 MOBA  •  AUTO-UPDATER",
+                ForeColor = Color.FromArgb(142, 162, 188),
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                AutoSize = true,
+                Location = new Point(31, 58)
+            };
+            Controls.Add(lblSub);
+
+            _lblVersion = new Label
+            {
+                Text = HasGameFiles() ? ("Instalado: " + (string.IsNullOrEmpty(_installed.version) ? "local" : _installed.version)) : "Jogo ainda não instalado",
+                ForeColor = Color.FromArgb(170, 186, 206),
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
+                AutoSize = true,
+                Location = new Point(31, 88)
+            };
+            Controls.Add(_lblVersion);
+
+            _lblBadge = new Label
+            {
+                Text = "VERIFICANDO...",
+                ForeColor = Color.FromArgb(52, 214, 232),
+                BackColor = Color.FromArgb(14, 34, 52),
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleCenter,
+                Size = new Size(190, 24),
+                Location = new Point(Width - 220, 84)
+            };
+            Controls.Add(_lblBadge);
+
+            var lblNotesHdr = new Label
+            {
+                Text = "NOTAS DA VERSÃO / ATUALIZAÇÕES (GITHUB RELEASES)",
+                ForeColor = Color.FromArgb(200, 155, 60),
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                AutoSize = true,
+                Location = new Point(31, 122)
+            };
+            Controls.Add(lblNotesHdr);
+
+            _txtNotes = new TextBox
+            {
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Vertical,
+                BorderStyle = BorderStyle.FixedSingle,
+                BackColor = Color.FromArgb(13, 21, 35),
+                ForeColor = Color.FromArgb(216, 224, 236),
+                Font = new Font("Segoe UI", 10f),
+                Location = new Point(30, 144),
+                Size = new Size(Width - 60, 198),
+                Text = "Conectando ao GitHub para buscar a versão mais recente..."
+            };
+            Controls.Add(_txtNotes);
+
+            _lblStatus = new Label
+            {
+                Text = "Iniciando verificação...",
+                ForeColor = Color.FromArgb(214, 222, 234),
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI", 9.5f),
+                Location = new Point(30, 356),
+                Size = new Size(Width - 130, 22)
+            };
+            Controls.Add(_lblStatus);
+
+            _lblPct = new Label
+            {
+                Text = "",
+                ForeColor = Color.FromArgb(242, 212, 134),
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleRight,
+                Location = new Point(Width - 105, 356),
+                Size = new Size(75, 22)
+            };
+            Controls.Add(_lblPct);
+
+            _bar = new HextechProgressBar
+            {
+                Location = new Point(30, 382),
+                Size = new Size(Width - 60, 14),
+                Value = 0f
+            };
+            Controls.Add(_bar);
+
+            // Action row
+            _btnPlay = new HextechButton
+            {
+                Text = "VERIFICANDO...",
+                IsPrimary = true,
+                Enabled = false,
+                Font = new Font("Segoe UI", 12.5f, FontStyle.Bold),
+                Location = new Point(Width - 270, 412),
+                Size = new Size(240, 46)
+            };
+            _btnPlay.Click += async (s, e) => await OnPrimaryAction();
+            Controls.Add(_btnPlay);
+
+            _btnCheck = new HextechButton
+            {
+                Text = "VERIFICAR",
+                Location = new Point(30, 416),
+                Size = new Size(125, 38),
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
+            };
+            _btnCheck.Click += async (s, e) => await CheckForUpdatesAsync(false);
+            Controls.Add(_btnCheck);
+
+            _btnFolder = new HextechButton
+            {
+                Text = "PASTA DO JOGO",
+                Location = new Point(165, 416),
+                Size = new Size(145, 38),
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
+            };
+            _btnFolder.Click += (s, e) =>
+            {
+                Directory.CreateDirectory(_gameDir);
+                Process.Start("explorer.exe", _gameDir);
+            };
+            Controls.Add(_btnFolder);
+
+            _btnRepair = new HextechButton
+            {
+                Text = "REPARAR",
+                Location = new Point(320, 416),
+                Size = new Size(115, 38),
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
+            };
+            _btnRepair.Click += async (s, e) =>
+            {
+                if (_busy) return;
+                _installed.version = "";
+                _installed.runtime_version = "";
+                await DownloadAndInstallAsync(true);
+            };
+            Controls.Add(_btnRepair);
+
+            Shown += async (s, e) =>
+            {
+                if (!string.IsNullOrEmpty(_shotPath))
+                {
+                    SetBadge("PRONTO PARA JOGAR", Color.FromArgb(66, 232, 138), Color.FromArgb(14, 46, 30));
+                    _lblVersion.Text = "Instalado: v1.0.0   •   GitHub: v1.0.0";
+                    _txtNotes.Text = "v1.0.0 — Lançamento Oficial via GitHub Releases\r\n\r\n• Auto-updater integrado: atualizações automáticas direto do GitHub\r\n• Modo Online Rápido (Pinggy porta 443, ~35ms) + Sala Direta Radmin/LAN\r\n• Interface dinâmica 720p / 1080p / 2K / 4K com retratos 1:1\r\n• Malha de colisão 1:1 do mapa + novos modelos 3D da selva";
+                    _lblStatus.Text = "Tudo atualizado! Clique em JOGAR para entrar.";
+                    _lblPct.Text = "100%";
+                    _bar.Value = 1f;
+                    _btnPlay.Text = "JOGAR";
+                    _btnPlay.Enabled = true;
+                    Refresh();
+                    await Task.Delay(250);
+                    using (var bmp = new Bitmap(Width, Height))
+                    {
+                        DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
+                        bmp.Save(_shotPath, System.Drawing.Imaging.ImageFormat.Png);
+                    }
+                    Close();
+                    return;
+                }
+                await CheckForUpdatesAsync(_cfg.auto_update);
+            };
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            var g = e.Graphics;
+            var full = new Rectangle(0, 0, Width, Height);
+            using (var br = new LinearGradientBrush(full, Color.FromArgb(14, 24, 42), Color.FromArgb(6, 10, 18), LinearGradientMode.Vertical))
+                g.FillRectangle(br, full);
+
+            // Subtle gold divider under header
+            using (var pen = new Pen(Color.FromArgb(110, 200, 155, 60), 1f))
+                g.DrawLine(pen, 28, 114, Width - 28, 114);
+
+            // Outer gold frame
+            using (var frame = new Pen(Color.FromArgb(200, 155, 60), 2f))
+                g.DrawRectangle(frame, 1, 1, Width - 2, Height - 2);
+        }
+
+        private void SetBadge(string text, Color fg, Color bg)
+        {
+            _lblBadge.Text = text;
+            _lblBadge.ForeColor = fg;
+            _lblBadge.BackColor = bg;
+        }
+
+        private void SetBusy(bool busy)
+        {
+            _busy = busy;
+            _btnCheck.Enabled = !busy;
+            _btnRepair.Enabled = !busy && _remoteAssets.Count > 0;
+            _btnPlay.Enabled = !busy;
+        }
+
+        private async Task CheckForUpdatesAsync(bool allowAutoUpdate)
+        {
+            if (_busy) return;
+            SetBusy(true);
+            _needsInstall = !HasGameFiles();
+            _needsUpdate = false;
+            _remoteManifest = null;
+            _remoteAssets.Clear();
+            _bar.Value = 0f;
+            _lblPct.Text = "";
+            SetBadge("VERIFICANDO...", Color.FromArgb(52, 214, 232), Color.FromArgb(14, 34, 52));
+            _lblStatus.Text = "Consultando GitHub Releases (" + _cfg.repo + ")...";
+
+            try
+            {
+                if (string.IsNullOrWhiteSpace(_cfg.repo) || _cfg.repo.StartsWith("SEU_USUARIO/"))
+                {
+                    throw new Exception("Repositório GitHub ainda não configurado em launcher_config.json.");
+                }
+
+                string url = _cfg.api_base.TrimEnd('/') + "/repos/" + _cfg.repo + "/releases/latest";
+                string raw = await _http.GetStringAsync(url);
+                var rel = _json.Deserialize<Dictionary<string, object>>(raw);
+                _remoteTag = rel.ContainsKey("tag_name") ? Convert.ToString(rel["tag_name"]) : "";
+                _remoteBody = rel.ContainsKey("body") ? Convert.ToString(rel["body"]) : "";
+
+                var assets = rel.ContainsKey("assets") ? rel["assets"] as System.Collections.ArrayList : null;
+                if (assets != null)
+                {
+                    foreach (object item in assets)
+                    {
+                        var ad = item as Dictionary<string, object>;
+                        if (ad == null) continue;
+                        string name = ad.ContainsKey("name") ? Convert.ToString(ad["name"]) : "";
+                        string dl = ad.ContainsKey("browser_download_url") ? Convert.ToString(ad["browser_download_url"]) : "";
+                        if (!string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(dl))
+                            _remoteAssets[name] = dl;
+                    }
+                }
+
+                if (_remoteAssets.ContainsKey("release_manifest.json"))
+                {
+                    string mraw = await _http.GetStringAsync(_remoteAssets["release_manifest.json"]);
+                    _remoteManifest = _json.Deserialize<ReleaseManifest>(mraw);
+                }
+
+                if (_remoteManifest == null)
+                {
+                    _remoteManifest = new ReleaseManifest { version = _remoteTag, changelog = _remoteBody };
+                }
+                if (string.IsNullOrEmpty(_remoteManifest.version))
+                    _remoteManifest.version = _remoteTag;
+
+                string notes = !string.IsNullOrWhiteSpace(_remoteManifest.changelog) ? _remoteManifest.changelog : _remoteBody;
+                if (string.IsNullOrWhiteSpace(notes))
+                    notes = "Versão " + _remoteManifest.version + " disponível no GitHub Releases.";
+                _txtNotes.Text = notes.Replace("\r\n", "\n").Replace("\n", "\r\n");
+
+                string curVer = HasGameFiles() ? _installed.version : "";
+                _lblVersion.Text = string.Format("Instalado: {0}   •   Mais recente: {1}",
+                    string.IsNullOrEmpty(curVer) ? "nenhuma" : curVer, _remoteManifest.version);
+
+                _needsInstall = !HasGameFiles();
+                _needsUpdate = !_needsInstall && !string.Equals(curVer, _remoteManifest.version, StringComparison.OrdinalIgnoreCase);
+
+                if (_needsInstall)
+                {
+                    SetBadge("PRONTO P/ INSTALAR", Color.FromArgb(242, 212, 134), Color.FromArgb(48, 38, 16));
+                    _lblStatus.Text = "Versão " + _remoteManifest.version + " pronta para baixar e instalar.";
+                    _btnPlay.Text = "INSTALAR " + _remoteManifest.version;
+                    SetBusy(false);
+                    if (allowAutoUpdate)
+                        await DownloadAndInstallAsync(false);
+                }
+                else if (_needsUpdate)
+                {
+                    SetBadge("ATUALIZAÇÃO NOVA!", Color.FromArgb(52, 214, 232), Color.FromArgb(14, 42, 58));
+                    _lblStatus.Text = "Nova versão disponível (" + _remoteManifest.version + ").";
+                    _btnPlay.Text = "ATUALIZAR " + _remoteManifest.version;
+                    SetBusy(false);
+                    if (allowAutoUpdate)
+                        await DownloadAndInstallAsync(false);
+                }
+                else
+                {
+                    SetBadge("ATUALIZADO ✓", Color.FromArgb(66, 232, 138), Color.FromArgb(14, 46, 30));
+                    _lblStatus.Text = "Jogo atualizado (" + _remoteManifest.version + "). Pronto para jogar!";
+                    _bar.Value = 1f;
+                    _lblPct.Text = "100%";
+                    _btnPlay.Text = "JOGAR";
+                    SetBusy(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                bool canPlayOffline = HasGameFiles();
+                SetBadge(canPlayOffline ? "MODO OFFLINE" : "ERRO DE CONEXÃO", Color.FromArgb(245, 162, 82), Color.FromArgb(52, 28, 14));
+                _lblStatus.Text = "Não foi possível checar o GitHub: " + ex.Message;
+                _txtNotes.Text = "Falha ao consultar atualizações:\r\n" + ex.Message + "\r\n\r\n"
+                    + (canPlayOffline ? "Você ainda pode clicar em JOGAR para abrir a versão já instalada." : "Confira sua conexão ou o campo 'repo' em launcher_config.json.");
+                _btnPlay.Text = canPlayOffline ? "JOGAR (OFFLINE)" : "TENTAR NOVAMENTE";
+                SetBusy(false);
+            }
+        }
+
+        private async Task OnPrimaryAction()
+        {
+            if (_busy) return;
+            if (_needsInstall || _needsUpdate)
+            {
+                await DownloadAndInstallAsync(false);
+                return;
+            }
+            if (!HasGameFiles())
+            {
+                await CheckForUpdatesAsync(true);
+                return;
+            }
+            LaunchGame();
+        }
+
+        private bool IsGameRunning()
+        {
+            try
+            {
+                var procs = Process.GetProcessesByName("Mono3D_Online");
+                return procs != null && procs.Length > 0;
+            }
+            catch { return false; }
+        }
+
+        private async Task DownloadAndInstallAsync(bool forceRuntime)
+        {
+            if (_busy) return;
+            if (_remoteManifest == null || _remoteAssets.Count == 0)
+            {
+                await CheckForUpdatesAsync(false);
+                if (_remoteManifest == null || _remoteAssets.Count == 0) return;
+            }
+
+            if (IsGameRunning())
+            {
+                MessageBox.Show("Feche o jogo (Mono3D_Online.exe) antes de instalar a atualização!",
+                    "Jogo aberto", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            SetBusy(true);
+            _cts = new CancellationTokenSource();
+            var ct = _cts.Token;
+            string tmpDir = Path.Combine(_baseDir, "_update_tmp");
+            Directory.CreateDirectory(tmpDir);
+            Directory.CreateDirectory(_gameDir);
+
+            try
+            {
+                // Self-update launcher if newer version published
+                if (!string.IsNullOrEmpty(_remoteManifest.launcher_version)
+                    && !string.Equals(_remoteManifest.launcher_version, LAUNCHER_VERSION, StringComparison.OrdinalIgnoreCase)
+                    && _remoteAssets.ContainsKey(_remoteManifest.launcher_asset))
+                {
+                    SetBadge("ATUALIZANDO LAUNCHER", Color.FromArgb(52, 214, 232), Color.FromArgb(14, 42, 58));
+                    string newExe = Path.Combine(tmpDir, "launcher_new.exe");
+                    await DownloadFileAsync(_remoteAssets[_remoteManifest.launcher_asset], newExe, "Atualizando Launcher", ct);
+                    ApplySelfUpdate(newExe);
+                    return;
+                }
+
+                bool needRuntime = forceRuntime
+                    || !File.Exists(Path.Combine(_gameDir, "Mono3D_Online.exe"))
+                    || !string.Equals(_installed.runtime_version, _remoteManifest.runtime_version, StringComparison.OrdinalIgnoreCase);
+
+                SetBadge("BAIXANDO...", Color.FromArgb(52, 214, 232), Color.FromArgb(14, 42, 58));
+
+                if (_remoteAssets.ContainsKey(_remoteManifest.data_asset))
+                {
+                    if (needRuntime && _remoteAssets.ContainsKey(_remoteManifest.runtime_asset))
+                    {
+                        string rtZip = Path.Combine(tmpDir, _remoteManifest.runtime_asset);
+                        await DownloadFileAsync(_remoteAssets[_remoteManifest.runtime_asset], rtZip, "Baixando motor do jogo (1ª vez)", ct);
+                        VerifySha256(rtZip, _remoteManifest.runtime_sha256);
+                        _lblStatus.Text = "Extraindo motor do jogo...";
+                        await Task.Run(() => ExtractZipOverwrite(rtZip, _gameDir));
+                        File.Delete(rtZip);
+                        _installed.runtime_version = _remoteManifest.runtime_version;
+                    }
+
+                    string dataZip = Path.Combine(tmpDir, _remoteManifest.data_asset);
+                    await DownloadFileAsync(_remoteAssets[_remoteManifest.data_asset], dataZip, "Baixando atualização " + _remoteManifest.version, ct);
+                    VerifySha256(dataZip, _remoteManifest.data_sha256);
+                    _lblStatus.Text = "Extraindo arquivos da atualização...";
+                    _bar.Value = 0.96f;
+                    _lblPct.Text = "96%";
+                    await Task.Run(() => ExtractZipOverwrite(dataZip, _gameDir));
+                    File.Delete(dataZip);
+                }
+                else if (_remoteAssets.ContainsKey("Mono3D_Online_Amigos.zip"))
+                {
+                    string fullZip = Path.Combine(tmpDir, "Mono3D_Online_Amigos.zip");
+                    await DownloadFileAsync(_remoteAssets["Mono3D_Online_Amigos.zip"], fullZip, "Baixando pacote " + _remoteManifest.version, ct);
+                    _lblStatus.Text = "Extraindo jogo...";
+                    await Task.Run(() => ExtractZipOverwrite(fullZip, _gameDir));
+                    File.Delete(fullZip);
+                    _installed.runtime_version = _remoteManifest.runtime_version;
+                }
+                else
+                {
+                    throw new Exception("Nenhum arquivo de atualização encontrado na release " + _remoteManifest.version);
+                }
+
+                _installed.version = _remoteManifest.version;
+                SaveInstalledState();
+
+                _needsInstall = false;
+                _needsUpdate = false;
+                _bar.Value = 1f;
+                _lblPct.Text = "100%";
+                _lblVersion.Text = string.Format("Instalado: {0}   •   Mais recente: {0}", _installed.version);
+                SetBadge("ATUALIZADO ✓", Color.FromArgb(66, 232, 138), Color.FromArgb(14, 46, 30));
+                _lblStatus.Text = "Atualização " + _installed.version + " concluída! Pronto para jogar.";
+                _btnPlay.Text = "JOGAR";
+            }
+            catch (Exception ex)
+            {
+                SetBadge("ERRO NO DOWNLOAD", Color.FromArgb(245, 96, 96), Color.FromArgb(58, 18, 22));
+                _lblStatus.Text = "Erro: " + ex.Message;
+                _btnPlay.Text = "TENTAR NOVAMENTE";
+            }
+            finally
+            {
+                try { if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true); } catch { }
+                SetBusy(false);
+            }
+        }
+
+        private async Task DownloadFileAsync(string url, string destPath, string label, CancellationToken ct)
+        {
+            string part = destPath + ".part";
+            if (File.Exists(part)) File.Delete(part);
+            using (var resp = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct))
+            {
+                resp.EnsureSuccessStatusCode();
+                long total = resp.Content.Headers.ContentLength ?? -1L;
+                long received = 0L;
+                var sw = Stopwatch.StartNew();
+                long lastUi = 0;
+
+                using (var src = await resp.Content.ReadAsStreamAsync())
+                using (var dst = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
+                {
+                    byte[] buf = new byte[81920];
+                    int read;
+                    while ((read = await src.ReadAsync(buf, 0, buf.Length, ct)) > 0)
+                    {
+                        await dst.WriteAsync(buf, 0, read, ct);
+                        received += read;
+                        long now = sw.ElapsedMilliseconds;
+                        if (now - lastUi >= 120 || (total > 0 && received >= total))
+                        {
+                            lastUi = now;
+                            double mbRec = received / (1024.0 * 1024.0);
+                            double mbTot = total > 0 ? total / (1024.0 * 1024.0) : 0.0;
+                            double speed = now > 100 ? (mbRec / (now / 1000.0)) : 0.0;
+                            float frac = total > 0 ? (float)((double)received / total) : 0.5f;
+                            _bar.Value = frac * 0.94f;
+                            _lblPct.Text = total > 0 ? string.Format("{0:0}%", frac * 100f) : "...";
+                            _lblStatus.Text = total > 0
+                                ? string.Format("{0}: {1:0.0} / {2:0.0} MB  ({3:0.1} MB/s)", label, mbRec, mbTot, speed)
+                                : string.Format("{0}: {1:0.0} MB ({2:0.1} MB/s)", label, mbRec, speed);
+                        }
+                    }
+                }
+            }
+            if (File.Exists(destPath)) File.Delete(destPath);
+            File.Move(part, destPath);
+        }
+
+        private static void VerifySha256(string filePath, string expected)
+        {
+            if (string.IsNullOrWhiteSpace(expected)) return;
+            using (var sha = SHA256.Create())
+            using (var fs = File.OpenRead(filePath))
+            {
+                string actual = BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
+                if (!string.Equals(actual, expected.Trim().ToLowerInvariant(), StringComparison.OrdinalIgnoreCase))
+                    throw new Exception("Arquivo corrompido (SHA-256 inválido). Tente novamente.");
+            }
+        }
+
+        private static void ExtractZipOverwrite(string zipPath, string destDir)
+        {
+            using (var archive = ZipFile.OpenRead(zipPath))
+            {
+                foreach (var entry in archive.Entries)
+                {
+                    if (string.IsNullOrEmpty(entry.Name)) continue;
+                    string outPath = Path.GetFullPath(Path.Combine(destDir, entry.FullName));
+                    string dir = Path.GetDirectoryName(outPath);
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                    entry.ExtractToFile(outPath, true);
+                }
+            }
+        }
+
+        private void ApplySelfUpdate(string newExePath)
+        {
+            string curExe = Application.ExecutablePath;
+            string bat = Path.Combine(Path.GetTempPath(), "mono3d_self_update.bat");
+            string script = "@echo off\r\n"
+                + "ping 127.0.0.1 -n 2 > nul\r\n"
+                + "copy /Y \"" + newExePath + "\" \"" + curExe + "\" > nul\r\n"
+                + "start \"\" \"" + curExe + "\"\r\n"
+                + "del \"%~f0\"\r\n";
+            File.WriteAllText(bat, script, Encoding.Default);
+            Process.Start(new ProcessStartInfo { FileName = bat, CreateNoWindow = true, UseShellExecute = false });
+            Close();
+        }
+
+        private void LaunchGame()
+        {
+            string exe = Path.Combine(_gameDir, "Mono3D_Online.exe");
+            if (!File.Exists(exe))
+            {
+                MessageBox.Show("Mono3D_Online.exe não encontrado. Clique em REPARAR.", "Erro", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            var psi = new ProcessStartInfo
+            {
+                FileName = exe,
+                WorkingDirectory = _gameDir,
+                UseShellExecute = true
+            };
+            Process.Start(psi);
+            Close();
+        }
+    }
+}
