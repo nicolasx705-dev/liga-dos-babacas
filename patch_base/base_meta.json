@@ -1,0 +1,9 @@
+{
+    "base_version":  "v1.1.0",
+    "runtime_version":  "1",
+    "runtime_url":  "https://github.com/nicolasx705-dev/liga-dos-babacas/releases/download/v1.1.0/Mono3D_Runtime.zip",
+    "base_data_url":  "https://github.com/nicolasx705-dev/liga-dos-babacas/releases/download/v1.1.0/Mono3D_GameData.zip",
+    "runtime_sha256":  "6b73dafd2b42f70de00add1ed01874f5263cedad8bec1525c54717e13e1f2fbb",
+    "base_data_sha256":  "f2d89c1e7c1a18c1807a50b098fdb9cf15818376b1cd02096c516ae676ee44d7",
+    "file_count":  763
+}

@@ -45,18 +45,25 @@ namespace LigaDosBabacasLauncher
     {
         public string version = "";
         public string runtime_version = "";
+        public string base_version = "";
     }
 
     internal class ReleaseManifest
     {
         public string version = "";
         public string runtime_version = "1";
+        public string base_version = "";
         public string changelog = "";
         public string runtime_asset = "Mono3D_Runtime.zip";
         public string data_asset = "Mono3D_GameData.zip";
+        public string patch_asset = "";
+        public string runtime_url = "";
+        public string base_data_url = "";
         public string runtime_sha256 = "";
         public string data_sha256 = "";
-        public string launcher_version = "1.0.0";
+        public string base_data_sha256 = "";
+        public string patch_sha256 = "";
+        public string launcher_version = "1.1.0";
         public string launcher_asset = "LigaDosBabacas_Launcher.exe";
     }
 
@@ -158,7 +165,7 @@ namespace LigaDosBabacasLauncher
 
     internal class LauncherForm : Form
     {
-        private const string LAUNCHER_VERSION = "1.0.0";
+        private const string LAUNCHER_VERSION = "1.1.0";
         private readonly string _baseDir;
         private readonly string _gameDir;
         private readonly string _cfgPath;
@@ -437,6 +444,7 @@ namespace LigaDosBabacasLauncher
                 if (_busy) return;
                 _installed.version = "";
                 _installed.runtime_version = "";
+                _installed.base_version = "";
                 await DownloadAndInstallAsync(true);
             };
             Controls.Add(_btnRepair);
@@ -575,8 +583,15 @@ namespace LigaDosBabacasLauncher
                 }
                 else if (_needsUpdate)
                 {
-                    SetBadge("ATUALIZAÇÃO NOVA!", Color.FromArgb(52, 214, 232), Color.FromArgb(14, 42, 58));
-                    _lblStatus.Text = "Nova versão disponível (" + _remoteManifest.version + ").";
+                    string targetBase = !string.IsNullOrEmpty(_remoteManifest.base_version) ? _remoteManifest.base_version : _remoteManifest.version;
+                    bool isFastPatch = !string.IsNullOrEmpty(_remoteManifest.patch_asset)
+                        && _remoteAssets.ContainsKey(_remoteManifest.patch_asset)
+                        && string.Equals(_installed.base_version, targetBase, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(_installed.runtime_version, _remoteManifest.runtime_version, StringComparison.OrdinalIgnoreCase);
+                    SetBadge(isFastPatch ? "PATCH RÁPIDO!" : "ATUALIZAÇÃO NOVA!", Color.FromArgb(52, 214, 232), Color.FromArgb(14, 42, 58));
+                    _lblStatus.Text = isFastPatch
+                        ? ("Patch leve disponível (" + _remoteManifest.version + ") — baixa só o que mudou!")
+                        : ("Nova versão disponível (" + _remoteManifest.version + ").");
                     _btnPlay.Text = "ATUALIZAR " + _remoteManifest.version;
                     SetBusy(false);
                     if (allowAutoUpdate)
@@ -630,7 +645,7 @@ namespace LigaDosBabacasLauncher
             catch { return false; }
         }
 
-        private async Task DownloadAndInstallAsync(bool forceRuntime)
+        private async Task DownloadAndInstallAsync(bool forceFull)
         {
             if (_busy) return;
             if (_remoteManifest == null || _remoteAssets.Count == 0)
@@ -661,24 +676,53 @@ namespace LigaDosBabacasLauncher
                     && _remoteAssets.ContainsKey(_remoteManifest.launcher_asset))
                 {
                     SetBadge("ATUALIZANDO LAUNCHER", Color.FromArgb(52, 214, 232), Color.FromArgb(14, 42, 58));
-                    string newExe = Path.Combine(tmpDir, "launcher_new.exe");
+                    // Salva fora de tmpDir para sobreviver ao finally enquanto o .bat troca o executavel
+                    string newExe = Path.Combine(Path.GetTempPath(), "mono3d_launcher_new.exe");
                     await DownloadFileAsync(_remoteAssets[_remoteManifest.launcher_asset], newExe, "Atualizando Launcher", ct);
                     ApplySelfUpdate(newExe);
                     return;
                 }
 
-                bool needRuntime = forceRuntime
+                string targetBase = !string.IsNullOrEmpty(_remoteManifest.base_version)
+                    ? _remoteManifest.base_version
+                    : _remoteManifest.version;
+
+                string rtUrl = (!string.IsNullOrEmpty(_remoteManifest.runtime_asset) && _remoteAssets.ContainsKey(_remoteManifest.runtime_asset))
+                    ? _remoteAssets[_remoteManifest.runtime_asset]
+                    : _remoteManifest.runtime_url;
+
+                string baseUrl = (!string.IsNullOrEmpty(_remoteManifest.data_asset) && _remoteAssets.ContainsKey(_remoteManifest.data_asset))
+                    ? _remoteAssets[_remoteManifest.data_asset]
+                    : _remoteManifest.base_data_url;
+
+                string baseSha = !string.IsNullOrEmpty(_remoteManifest.base_data_sha256)
+                    ? _remoteManifest.base_data_sha256
+                    : _remoteManifest.data_sha256;
+
+                bool hasPatch = !string.IsNullOrEmpty(_remoteManifest.patch_asset)
+                    && _remoteAssets.ContainsKey(_remoteManifest.patch_asset);
+
+                bool needRuntime = forceFull
                     || !File.Exists(Path.Combine(_gameDir, "Mono3D_Online.exe"))
                     || !string.Equals(_installed.runtime_version, _remoteManifest.runtime_version, StringComparison.OrdinalIgnoreCase);
 
-                SetBadge("BAIXANDO...", Color.FromArgb(52, 214, 232), Color.FromArgb(14, 42, 58));
+                bool needBase = forceFull
+                    || !File.Exists(Path.Combine(_gameDir, "Mono3D_Online.pck"))
+                    || !string.Equals(_installed.base_version, targetBase, StringComparison.OrdinalIgnoreCase);
 
-                if (_remoteAssets.ContainsKey(_remoteManifest.data_asset))
+                string patchFile = Path.Combine(_gameDir, "patches", "patch.pck");
+
+                SetBadge(hasPatch && !needBase && !needRuntime ? "PATCH RÁPIDO..." : "BAIXANDO...",
+                    Color.FromArgb(52, 214, 232), Color.FromArgb(14, 42, 58));
+
+                if (!string.IsNullOrEmpty(baseUrl) || hasPatch)
                 {
-                    if (needRuntime && _remoteAssets.ContainsKey(_remoteManifest.runtime_asset))
+                    if (needRuntime)
                     {
-                        string rtZip = Path.Combine(tmpDir, _remoteManifest.runtime_asset);
-                        await DownloadFileAsync(_remoteAssets[_remoteManifest.runtime_asset], rtZip, "Baixando motor do jogo (1ª vez)", ct);
+                        if (string.IsNullOrEmpty(rtUrl))
+                            throw new Exception("URL do motor do jogo (Mono3D_Runtime.zip) ausente no manifesto.");
+                        string rtZip = Path.Combine(tmpDir, "Mono3D_Runtime.zip");
+                        await DownloadFileAsync(rtUrl, rtZip, "Baixando motor do jogo (1ª vez)", ct);
                         VerifySha256(rtZip, _remoteManifest.runtime_sha256);
                         _lblStatus.Text = "Extraindo motor do jogo...";
                         await Task.Run(() => ExtractZipOverwrite(rtZip, _gameDir));
@@ -686,14 +730,38 @@ namespace LigaDosBabacasLauncher
                         _installed.runtime_version = _remoteManifest.runtime_version;
                     }
 
-                    string dataZip = Path.Combine(tmpDir, _remoteManifest.data_asset);
-                    await DownloadFileAsync(_remoteAssets[_remoteManifest.data_asset], dataZip, "Baixando atualização " + _remoteManifest.version, ct);
-                    VerifySha256(dataZip, _remoteManifest.data_sha256);
-                    _lblStatus.Text = "Extraindo arquivos da atualização...";
-                    _bar.Value = 0.96f;
-                    _lblPct.Text = "96%";
-                    await Task.Run(() => ExtractZipOverwrite(dataZip, _gameDir));
-                    File.Delete(dataZip);
+                    if (needBase)
+                    {
+                        if (string.IsNullOrEmpty(baseUrl))
+                            throw new Exception("URL dos dados base (Mono3D_GameData.zip) ausente no manifesto.");
+                        if (File.Exists(patchFile)) File.Delete(patchFile);
+                        string dataZip = Path.Combine(tmpDir, "Mono3D_GameData.zip");
+                        await DownloadFileAsync(baseUrl, dataZip, "Baixando base " + targetBase, ct);
+                        VerifySha256(dataZip, baseSha);
+                        _lblStatus.Text = "Extraindo base do jogo...";
+                        _bar.Value = 0.94f;
+                        _lblPct.Text = "94%";
+                        await Task.Run(() => ExtractZipOverwrite(dataZip, _gameDir));
+                        File.Delete(dataZip);
+                        _installed.base_version = targetBase;
+                    }
+
+                    if (hasPatch)
+                    {
+                        string patchZip = Path.Combine(tmpDir, _remoteManifest.patch_asset);
+                        await DownloadFileAsync(_remoteAssets[_remoteManifest.patch_asset], patchZip, "Baixando patch " + _remoteManifest.version, ct);
+                        VerifySha256(patchZip, _remoteManifest.patch_sha256);
+                        _lblStatus.Text = "Aplicando patch delta...";
+                        _bar.Value = 0.98f;
+                        _lblPct.Text = "98%";
+                        await Task.Run(() => ExtractZipOverwrite(patchZip, _gameDir));
+                        File.Delete(patchZip);
+                    }
+                    else if (File.Exists(patchFile))
+                    {
+                        // Release base limpa sem patch delta: remove patch antigo
+                        File.Delete(patchFile);
+                    }
                 }
                 else if (_remoteAssets.ContainsKey("Mono3D_Online_Amigos.zip"))
                 {
@@ -703,6 +771,7 @@ namespace LigaDosBabacasLauncher
                     await Task.Run(() => ExtractZipOverwrite(fullZip, _gameDir));
                     File.Delete(fullZip);
                     _installed.runtime_version = _remoteManifest.runtime_version;
+                    _installed.base_version = targetBase;
                 }
                 else
                 {
@@ -765,9 +834,16 @@ namespace LigaDosBabacasLauncher
                             float frac = total > 0 ? (float)((double)received / total) : 0.5f;
                             _bar.Value = frac * 0.94f;
                             _lblPct.Text = total > 0 ? string.Format("{0:0}%", frac * 100f) : "...";
-                            _lblStatus.Text = total > 0
-                                ? string.Format("{0}: {1:0.0} / {2:0.0} MB  ({3:0.1} MB/s)", label, mbRec, mbTot, speed)
-                                : string.Format("{0}: {1:0.0} MB ({2:0.1} MB/s)", label, mbRec, speed);
+                            if (total > 0 && total < 1024 * 1024)
+                            {
+                                _lblStatus.Text = string.Format("{0}: {1:0} / {2:0} KB", label, received / 1024.0, total / 1024.0);
+                            }
+                            else
+                            {
+                                _lblStatus.Text = total > 0
+                                    ? string.Format("{0}: {1:0.0} / {2:0.0} MB  ({3:0.1} MB/s)", label, mbRec, mbTot, speed)
+                                    : string.Format("{0}: {1:0.0} MB ({2:0.1} MB/s)", label, mbRec, speed);
+                            }
                         }
                     }
                 }
@@ -810,6 +886,7 @@ namespace LigaDosBabacasLauncher
             string script = "@echo off\r\n"
                 + "ping 127.0.0.1 -n 2 > nul\r\n"
                 + "copy /Y \"" + newExePath + "\" \"" + curExe + "\" > nul\r\n"
+                + "del /F /Q \"" + newExePath + "\" > nul 2>&1\r\n"
                 + "start \"\" \"" + curExe + "\"\r\n"
                 + "del \"%~f0\"\r\n";
             File.WriteAllText(bat, script, Encoding.Default);
