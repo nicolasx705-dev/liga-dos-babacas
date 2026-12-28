@@ -527,30 +527,67 @@ namespace LigaDosBabacasLauncher
                     throw new Exception("Repositório GitHub ainda não configurado em launcher_config.json.");
                 }
 
-                string url = _cfg.api_base.TrimEnd('/') + "/repos/" + _cfg.repo + "/releases/latest";
-                string raw = (await _http.GetStringAsync(url)).TrimStart('\uFEFF');
-                var rel = _json.Deserialize<Dictionary<string, object>>(raw);
-                _remoteTag = rel.ContainsKey("tag_name") ? Convert.ToString(rel["tag_name"]) : "";
-                _remoteBody = rel.ContainsKey("body") ? Convert.ToString(rel["body"]) : "";
+                bool isGitHub = _cfg.api_base.TrimEnd('/').Equals("https://api.github.com", StringComparison.OrdinalIgnoreCase);
+                bool loadedDirect = false;
 
-                var assets = rel.ContainsKey("assets") ? rel["assets"] as System.Collections.ArrayList : null;
-                if (assets != null)
+                // Usa CDN direto do GitHub (sem limite de 60 req/h da API em IPs CGNAT!)
+                if (isGitHub)
                 {
-                    foreach (object item in assets)
+                    try
                     {
-                        var ad = item as Dictionary<string, object>;
-                        if (ad == null) continue;
-                        string name = ad.ContainsKey("name") ? Convert.ToString(ad["name"]) : "";
-                        string dl = ad.ContainsKey("browser_download_url") ? Convert.ToString(ad["browser_download_url"]) : "";
-                        if (!string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(dl))
-                            _remoteAssets[name] = dl;
+                        string directUrl = "https://github.com/" + _cfg.repo + "/releases/latest/download/release_manifest.json";
+                        string mraw = (await _http.GetStringAsync(directUrl)).TrimStart('\uFEFF');
+                        _remoteManifest = _json.Deserialize<ReleaseManifest>(mraw);
+                        if (_remoteManifest != null && !string.IsNullOrEmpty(_remoteManifest.version))
+                        {
+                            _remoteTag = _remoteManifest.version;
+                            _remoteBody = _remoteManifest.changelog ?? "";
+                            string dlBase = "https://github.com/" + _cfg.repo + "/releases/download/" + _remoteManifest.version + "/";
+                            if (!string.IsNullOrEmpty(_remoteManifest.launcher_asset))
+                                _remoteAssets[_remoteManifest.launcher_asset] = dlBase + _remoteManifest.launcher_asset;
+                            if (!string.IsNullOrEmpty(_remoteManifest.patch_asset))
+                                _remoteAssets[_remoteManifest.patch_asset] = dlBase + _remoteManifest.patch_asset;
+                            if (!string.IsNullOrEmpty(_remoteManifest.runtime_url))
+                                _remoteAssets[_remoteManifest.runtime_asset] = _remoteManifest.runtime_url;
+                            else if (!string.IsNullOrEmpty(_remoteManifest.runtime_asset))
+                                _remoteAssets[_remoteManifest.runtime_asset] = dlBase + _remoteManifest.runtime_asset;
+                            if (!string.IsNullOrEmpty(_remoteManifest.base_data_url))
+                                _remoteAssets[_remoteManifest.data_asset] = _remoteManifest.base_data_url;
+                            else if (!string.IsNullOrEmpty(_remoteManifest.data_asset))
+                                _remoteAssets[_remoteManifest.data_asset] = dlBase + _remoteManifest.data_asset;
+                            loadedDirect = true;
+                        }
                     }
+                    catch { loadedDirect = false; }
                 }
 
-                if (_remoteAssets.ContainsKey("release_manifest.json"))
+                if (!loadedDirect)
                 {
-                    string mraw = (await _http.GetStringAsync(_remoteAssets["release_manifest.json"])).TrimStart('\uFEFF');
-                    _remoteManifest = _json.Deserialize<ReleaseManifest>(mraw);
+                    string url = _cfg.api_base.TrimEnd('/') + "/repos/" + _cfg.repo + "/releases/latest";
+                    string raw = (await _http.GetStringAsync(url)).TrimStart('\uFEFF');
+                    var rel = _json.Deserialize<Dictionary<string, object>>(raw);
+                    _remoteTag = rel.ContainsKey("tag_name") ? Convert.ToString(rel["tag_name"]) : "";
+                    _remoteBody = rel.ContainsKey("body") ? Convert.ToString(rel["body"]) : "";
+
+                    var assets = rel.ContainsKey("assets") ? rel["assets"] as System.Collections.ArrayList : null;
+                    if (assets != null)
+                    {
+                        foreach (object item in assets)
+                        {
+                            var ad = item as Dictionary<string, object>;
+                            if (ad == null) continue;
+                            string name = ad.ContainsKey("name") ? Convert.ToString(ad["name"]) : "";
+                            string dl = ad.ContainsKey("browser_download_url") ? Convert.ToString(ad["browser_download_url"]) : "";
+                            if (!string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(dl))
+                                _remoteAssets[name] = dl;
+                        }
+                    }
+
+                    if (_remoteAssets.ContainsKey("release_manifest.json"))
+                    {
+                        string mraw = (await _http.GetStringAsync(_remoteAssets["release_manifest.json"])).TrimStart('\uFEFF');
+                        _remoteManifest = _json.Deserialize<ReleaseManifest>(mraw);
+                    }
                 }
 
                 if (_remoteManifest == null)
