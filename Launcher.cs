@@ -63,7 +63,7 @@ namespace LigaDosBabacasLauncher
         public string data_sha256 = "";
         public string base_data_sha256 = "";
         public string patch_sha256 = "";
-        public string launcher_version = "1.1.0";
+        public string launcher_version = "1.1.1";
         public string launcher_asset = "LigaDosBabacas_Launcher.exe";
     }
 
@@ -165,7 +165,7 @@ namespace LigaDosBabacasLauncher
 
     internal class LauncherForm : Form
     {
-        private const string LAUNCHER_VERSION = "1.1.0";
+        private const string LAUNCHER_VERSION = "1.1.1";
         private readonly string _baseDir;
         private readonly string _gameDir;
         private readonly string _cfgPath;
@@ -306,7 +306,7 @@ namespace LigaDosBabacasLauncher
 
             var lblSub = new Label
             {
-                Text = "MONO3D ONLINE  •  3V3 MOBA  •  AUTO-UPDATER",
+                Text = "MONO3D ONLINE  •  3V3 MOBA  •  LAUNCHER v" + LAUNCHER_VERSION,
                 ForeColor = Color.FromArgb(142, 162, 188),
                 BackColor = Color.Transparent,
                 Font = new Font("Segoe UI", 9f, FontStyle.Bold),

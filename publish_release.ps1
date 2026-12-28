@@ -17,7 +17,7 @@ $baseStateDir = "$launcherRoot\patch_base"
 $baseHashesPath = "$baseStateDir\base_hashes.json"
 $baseMetaPath = "$baseStateDir\base_meta.json"
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-$launcherVersion = "1.1.0"
+$launcherVersion = "1.1.1"
 
 if ($Repo -eq "" -and (Test-Path $cfgPath)) {
     $cfg = (Get-Content $cfgPath -Raw).TrimStart([char]0xFEFF) | ConvertFrom-Json
