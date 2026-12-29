@@ -707,9 +707,8 @@ namespace LigaDosBabacasLauncher
 
             try
             {
-                // Self-update launcher if newer version published
-                if (!string.IsNullOrEmpty(_remoteManifest.launcher_version)
-                    && !string.Equals(_remoteManifest.launcher_version, LAUNCHER_VERSION, StringComparison.OrdinalIgnoreCase)
+                // Self-update launcher ONLY if remote version is strictly newer (never downgrade on CDN cache)
+                if (IsNewerVersion(_remoteManifest.launcher_version, LAUNCHER_VERSION)
                     && _remoteAssets.ContainsKey(_remoteManifest.launcher_asset))
                 {
                     SetBadge("ATUALIZANDO LAUNCHER", Color.FromArgb(52, 214, 232), Color.FromArgb(14, 42, 58));
@@ -914,6 +913,16 @@ namespace LigaDosBabacasLauncher
                     entry.ExtractToFile(outPath, true);
                 }
             }
+        }
+
+        private static bool IsNewerVersion(string remoteVer, string localVer)
+        {
+            if (string.IsNullOrWhiteSpace(remoteVer)) return false;
+            Version rv, lv;
+            if (Version.TryParse(remoteVer.Trim().TrimStart('v', 'V'), out rv)
+                && Version.TryParse(localVer.Trim().TrimStart('v', 'V'), out lv))
+                return rv > lv;
+            return false;
         }
 
         private void ApplySelfUpdate(string newExePath)
