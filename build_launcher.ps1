@@ -9,6 +9,8 @@ if (-not (Test-Path $csc)) { throw "csc.exe (.NET 4.8) nao encontrado!" }
 $outExe = "$dist\LigaDosBabacas_Launcher.exe"
 & $csc `
     /nologo `
+    "/resource:$root\roster.jpg,roster.jpg" `
+    "/resource:$root\brand.png,brand.png" `
     /target:winexe `
     /optimize+ `
     /platform:anycpu `

@@ -33,7 +33,7 @@ namespace LigaDosBabacasLauncher
             bool first;
             using (var guard = new Mutex(true, @"Local\LigaDosBabacas.Update", out first))
             {
-                if (!first) { MessageBox.Show("O launcher já está aberto.", "Liga dos Babacas"); return; }
+                if (!first && string.IsNullOrEmpty(shotPath)) { MessageBox.Show("O launcher já está aberto.", "Liga dos Babacas"); return; }
                 Application.Run(new LauncherForm(shotPath));
             }
         }
@@ -113,7 +113,7 @@ namespace LigaDosBabacasLauncher
             }
             else if (IsPrimary)
             {
-                cTop = _down ? Color.FromArgb(148, 112, 38) : (_hover ? Color.FromArgb(218, 174, 72) : Color.FromArgb(192, 148, 54));
+                cTop = _down ? Color.FromArgb(148, 112, 38) : (_hover ? Color.FromArgb(255, 169, 88) : Color.FromArgb(192, 148, 54));
                 cBot = _down ? Color.FromArgb(110, 82, 24) : (_hover ? Color.FromArgb(164, 122, 38) : Color.FromArgb(136, 98, 28));
                 brd = Color.FromArgb(246, 220, 146);
                 fg = Color.FromArgb(16, 12, 6);
@@ -126,10 +126,24 @@ namespace LigaDosBabacasLauncher
                 fg = TextColor;
             }
 
-            using (var br = new LinearGradientBrush(rect, cTop, cBot, LinearGradientMode.Vertical))
-                g.FillRectangle(br, rect);
-            using (var pen = new Pen(brd, IsPrimary ? 1.8f : 1.2f))
-                g.DrawRectangle(pen, rect);
+            if (Enabled && IsPrimary) {
+                cTop = _hover ? Color.FromArgb(255,120,76) : Color.FromArgb(243,63,57);
+                cBot = _down ? Color.Firebrick : Color.FromArgb(220,35,66);
+                fg = Color.White;
+            } else if (Enabled) {
+                cTop = cBot = _hover ? Color.FromArgb(57,59,74) : Color.FromArgb(33,35,49);
+                fg = Color.FromArgb(228,229,239);
+            }
+            using (var path = new GraphicsPath()) {
+                int r = 14;
+                path.AddArc(0,0,r,r,180,90);
+                path.AddArc(Width-r-1,0,r,r,270,90);
+                path.AddArc(Width-r-1,Height-r-1,r,r,0,90);
+                path.AddArc(0,Height-r-1,r,r,90,90);
+                path.CloseFigure();
+                using (var br = new LinearGradientBrush(rect,cTop,cBot,30f)) g.FillPath(br,path);
+                if (Focused && ShowFocusCues) g.DrawPath(Pens.White,path);
+            }
 
             TextRenderer.DrawText(g, Text, Font, rect, fg,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
@@ -163,7 +177,7 @@ namespace LigaDosBabacasLauncher
             {
                 var fillRect = new Rectangle(1, 1, fillW, Height - 2);
                 using (var br = new LinearGradientBrush(fillRect,
-                    Color.FromArgb(34, 196, 214), Color.FromArgb(218, 174, 72), LinearGradientMode.Horizontal))
+                    Color.FromArgb(237, 52, 67), Color.FromArgb(255, 169, 88), LinearGradientMode.Horizontal))
                     g.FillRectangle(br, fillRect);
             }
             using (var pen = new Pen(Color.FromArgb(140, 112, 50), 1f))
@@ -173,7 +187,7 @@ namespace LigaDosBabacasLauncher
 
     internal class LauncherForm : Form
     {
-        private const string LAUNCHER_VERSION = "1.2.0";
+        private const string LAUNCHER_VERSION = "1.2.1";
         private readonly string _baseDir;
         private readonly string _gameDir;
         private readonly string _cfgPath;
@@ -195,6 +209,17 @@ namespace LigaDosBabacasLauncher
         private Label _lblPct;
         private TextBox _txtNotes;
         private Label _transfer, _saving;
+        private readonly Bitmap art = ReadArt("roster.jpg"), logo = ReadArt("brand.png");
+        private static Bitmap ReadArt(string key)
+        {
+            using (var input = typeof(LauncherForm).Assembly.GetManifestResourceStream(key))
+            using (var image = Image.FromStream(input)) return new Bitmap(image);
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { art.Dispose(); logo.Dispose(); }
+            base.Dispose(disposing);
+        }
         private DeltaInfo PlannedDelta()
         {
             if (_remoteManifest.deltas == null || string.IsNullOrEmpty(_remoteManifest.pck_sha256)) return null;
@@ -330,7 +355,7 @@ namespace LigaDosBabacasLauncher
             Text = "Liga dos Babacas — Launcher";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
-            Size = new Size(780, 480);
+            Size = new Size(940, 610);
             BackColor = Color.FromArgb(9, 15, 26);
             DoubleBuffered = true;
 
@@ -366,28 +391,7 @@ namespace LigaDosBabacasLauncher
             btnMin.Click += (s, e) => WindowState = FormWindowState.Minimized;
             Controls.Add(btnMin);
 
-            // Header title
-            var lblTitle = new Label
-            {
-                Text = "LIGA DOS BABACAS",
-                ForeColor = Color.FromArgb(242, 212, 134),
-                BackColor = Color.Transparent,
-                Font = new Font("Segoe UI", 23f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(28, 18)
-            };
-            Controls.Add(lblTitle);
 
-            var lblSub = new Label
-            {
-                Text = "ARENA ONLINE     /     LAUNCHER  " + LAUNCHER_VERSION,
-                ForeColor = Color.FromArgb(142, 162, 188),
-                BackColor = Color.Transparent,
-                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-                AutoSize = true,
-                Location = new Point(31, 58)
-            };
-            Controls.Add(lblSub);
 
             _lblVersion = new Label
             {
@@ -396,7 +400,7 @@ namespace LigaDosBabacasLauncher
                 BackColor = Color.Transparent,
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
                 AutoSize = true,
-                Location = new Point(31, 88)
+                Location = new Point(32, 243)
             };
             Controls.Add(_lblVersion);
 
@@ -408,7 +412,7 @@ namespace LigaDosBabacasLauncher
                 Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
                 TextAlign = ContentAlignment.MiddleCenter,
                 Size = new Size(190, 24),
-                Location = new Point(Width - 220, 84)
+                Location = new Point(Width - 222, 240)
             };
             Controls.Add(_lblBadge);
 
@@ -419,7 +423,7 @@ namespace LigaDosBabacasLauncher
                 BackColor = Color.Transparent,
                 Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
                 AutoSize = true,
-                Location = new Point(31, 122)
+                Location = new Point(30, 289)
             };
             Controls.Add(lblNotesHdr);
 
@@ -427,26 +431,31 @@ namespace LigaDosBabacasLauncher
             {
                 Multiline = true,
                 ReadOnly = true,
-                ScrollBars = ScrollBars.Vertical,
+                ScrollBars = ScrollBars.None,
                 BorderStyle = BorderStyle.None,
-                BackColor = Color.FromArgb(13, 21, 35),
+                BackColor = Color.FromArgb(16, 17, 26),
                 ForeColor = Color.FromArgb(216, 224, 236),
                 Font = new Font("Segoe UI", 10f),
-                Location = new Point(44, 154),
-                Size = new Size(458, 180),
+                Location = new Point(32, 321),
+                Size = new Size(573, 132),
                 Text = "Conectando ao GitHub para buscar a versão mais recente..."
             };
+            _txtNotes.TextChanged += (sender, args) => {
+                _txtNotes.ScrollBars = TextRenderer.MeasureText(_txtNotes.Text, _txtNotes.Font,
+                    new Size(_txtNotes.Width - 10, 10000), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl).Height > _txtNotes.Height - 8
+                    ? ScrollBars.Vertical : ScrollBars.None;
+            };
             Controls.Add(_txtNotes);
-            var panelColor = Color.FromArgb(12, 38, 49);
-            Controls.Add(new Label { Text="DOWNLOAD DO PATCH", Location=new Point(546, 164), Size=new Size(190, 23),
-                ForeColor=Color.FromArgb(109, 220, 215), BackColor=panelColor, Font=new Font("Segoe UI",9f,FontStyle.Bold) });
-            _transfer = new Label {Text="Consultando", Location=new Point(544, 195), Size=new Size(200, 40),
+            var panelColor = Color.FromArgb(29, 31, 44);
+            Controls.Add(new Label { Text="DOWNLOAD DO PATCH", Location=new Point(666, 309), Size=new Size(190, 23),
+                ForeColor=Color.FromArgb(246, 182, 123), BackColor=panelColor, Font=new Font("Segoe UI",9f,FontStyle.Bold) });
+            _transfer = new Label {Text="Consultando", Location=new Point(664, 338), Size=new Size(200, 40),
                 Font=new Font("Segoe UI",15f,FontStyle.Bold), ForeColor=Color.White, BackColor=panelColor };
-            _saving = new Label {Text="Verificando versão", Location=new Point(546, 240), Size=new Size(192, 45),
+            _saving = new Label {Text="Verificando versão", Location=new Point(666, 379), Size=new Size(192, 45),
                 Font=new Font("Segoe UI",10f), ForeColor=Color.FromArgb(193,221,229), BackColor=panelColor };
             Controls.Add(_transfer);
             Controls.Add(_saving);
-            var history = new LinkLabel { Text="Histórico de versões  ↗", Location=new Point(546, 300), AutoSize=true,
+            var history = new LinkLabel { Text="Histórico de versões  ↗", Location=new Point(666, 421), AutoSize=true,
                 LinkColor=Color.FromArgb(244,208,131), BackColor=panelColor, Font=new Font("Segoe UI",10f) };
             history.LinkClicked += (sender,args) => Process.Start("https://github.com/nicolasx705-dev/liga-dos-babacas/releases");
             Controls.Add(history);
@@ -457,7 +466,7 @@ namespace LigaDosBabacasLauncher
                 ForeColor = Color.FromArgb(214, 222, 234),
                 BackColor = Color.Transparent,
                 Font = new Font("Segoe UI", 9.5f),
-                Location = new Point(30, 356),
+                Location = new Point(30, 468),
                 Size = new Size(Width - 130, 22)
             };
             Controls.Add(_lblStatus);
@@ -469,15 +478,15 @@ namespace LigaDosBabacasLauncher
                 BackColor = Color.Transparent,
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
                 TextAlign = ContentAlignment.MiddleRight,
-                Location = new Point(Width - 105, 356),
+                Location = new Point(Width - 105, 468),
                 Size = new Size(75, 22)
             };
             Controls.Add(_lblPct);
 
             _bar = new HextechProgressBar
             {
-                Location = new Point(30, 382),
-                Size = new Size(Width - 60, 14),
+                Location = new Point(30, 499),
+                Size = new Size(Width - 60, 6),
                 Value = 0f
             };
             Controls.Add(_bar);
@@ -489,8 +498,8 @@ namespace LigaDosBabacasLauncher
                 IsPrimary = true,
                 Enabled = false,
                 Font = new Font("Segoe UI", 12.5f, FontStyle.Bold),
-                Location = new Point(Width - 270, 412),
-                Size = new Size(240, 46)
+                Location = new Point(Width - 294, 527),
+                Size = new Size(264, 56)
             };
             _btnPlay.Click += async (s, e) => await OnPrimaryAction();
             Controls.Add(_btnPlay);
@@ -498,8 +507,8 @@ namespace LigaDosBabacasLauncher
             _btnCheck = new HextechButton
             {
                 Text = "VERIFICAR",
-                Location = new Point(30, 416),
-                Size = new Size(125, 38),
+                Location = new Point(30, 532),
+                Size = new Size(130, 46),
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
             };
             _btnCheck.Click += async (s, e) => await CheckForUpdatesAsync(false);
@@ -508,8 +517,8 @@ namespace LigaDosBabacasLauncher
             _btnFolder = new HextechButton
             {
                 Text = "PASTA DO JOGO",
-                Location = new Point(165, 416),
-                Size = new Size(145, 38),
+                Location = new Point(172, 532),
+                Size = new Size(150, 46),
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
             };
             _btnFolder.Click += (s, e) =>
@@ -522,8 +531,8 @@ namespace LigaDosBabacasLauncher
             _btnRepair = new HextechButton
             {
                 Text = "REPARAR",
-                Location = new Point(320, 416),
-                Size = new Size(115, 38),
+                Location = new Point(334, 532),
+                Size = new Size(125, 46),
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
             };
             _btnRepair.Click += async (s, e) =>
@@ -541,14 +550,14 @@ namespace LigaDosBabacasLauncher
                 if (!string.IsNullOrEmpty(_shotPath))
                 {
                     SetBadge("PRONTO PARA JOGAR", Color.FromArgb(66, 232, 138), Color.FromArgb(14, 46, 30));
-                    _lblVersion.Text = "Instalado: v1.0.0   •   GitHub: v1.0.0";
-                    _txtNotes.Text = "v1.0.0 — Lançamento Oficial via GitHub Releases\r\n\r\n• Auto-updater integrado: atualizações automáticas direto do GitHub\r\n• Modo Online Rápido (Pinggy porta 443, ~35ms) + Sala Direta Radmin/LAN\r\n• Interface dinâmica 720p / 1080p / 2K / 4K com retratos 1:1\r\n• Malha de colisão 1:1 do mapa + novos modelos 3D da selva";
+                    _lblVersion.Text = "Instalado: v1.8.11   •   Mais recente: v1.8.11";
+                    _txtNotes.Text = "O elenco invadiu o launcher.\r\n\r\n• Nova arte da Liga e controles redesenhados.\r\n• Atualização incremental com verificação de integridade.";
                     _lblStatus.Text = "Tudo atualizado! Clique em JOGAR para entrar.";
                     _lblPct.Text = "100%";
                     _bar.Value = 1f;
                     _btnPlay.Text = "JOGAR";
                     _btnPlay.Enabled = true;
-                    _transfer.Text = "8,4 KB"; _saving.Text = "Economia de 102,7 MB";
+                    _transfer.Text = "Em dia"; _saving.Text = "Sem download pendente";
                     Refresh();
                     await Task.Delay(250);
                     using (var bmp = new Bitmap(Width, Height))
@@ -567,20 +576,21 @@ namespace LigaDosBabacasLauncher
         {
             base.OnPaint(e);
             var g = e.Graphics;
-            var full = new Rectangle(0, 0, Width, Height);
-            using (var br = new LinearGradientBrush(full, Color.FromArgb(17, 48, 63), Color.FromArgb(5, 10, 22), LinearGradientMode.ForwardDiagonal))
-                g.FillRectangle(br, full);
-
-            // Subtle gold divider under header
-            using (var pen = new Pen(Color.FromArgb(110, 200, 155, 60), 1f))
-                g.DrawLine(pen, 28, 114, Width - 28, 114);
-
-            using (var ink = new SolidBrush(Color.FromArgb(13,21,35))) g.FillRectangle(ink,30,144,486,198);
-            using (var sea = new SolidBrush(Color.FromArgb(12,38,49))) g.FillRectangle(sea,528,144,222,198);
-            using (var accent = new Pen(Color.FromArgb(71,208,195),2)) g.DrawLine(accent,528,145,749,145);
-            // Outer gold frame
-            using (var frame = new Pen(Color.FromArgb(200, 155, 60), 2f))
-                g.DrawRectangle(frame, 1, 1, Width - 2, Height - 2);
+            g.Clear(Color.FromArgb(16,17,26));
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.DrawImage(art, 330, -14, 610, 344);
+            var ink = Color.FromArgb(16,17,26);
+            using (var fade = new LinearGradientBrush(new Rectangle(329,0,104,330), ink, Color.Transparent, 0f))
+                g.FillRectangle(fade,330,0,102,330);
+            using (var fade = new LinearGradientBrush(new Rectangle(330,155,610,123), Color.Transparent, ink, 90f))
+                g.FillRectangle(fade,330,156,610,121);
+            using (var fill = new SolidBrush(ink)) g.FillRectangle(fill,0,277,Width,Height-277);
+            g.DrawImage(logo, 19, 69, 366, 124);
+            using (var f = new Font("Segoe UI", 9f, FontStyle.Bold))
+            using (var brush = new SolidBrush(Color.FromArgb(235,176,130)))
+                g.DrawString("L D B     /     ARENA ONLINE     +     v" + LAUNCHER_VERSION,f,brush,32,30);
+            using (var bg = new SolidBrush(Color.FromArgb(29,31,44))) g.FillRectangle(bg,640,287,270,165);
+            using (var accent = new Pen(Color.FromArgb(248,89,72),3)) g.DrawLine(accent,640,287,640,452);
         }
 
         private void SetBadge(string text, Color fg, Color bg)
