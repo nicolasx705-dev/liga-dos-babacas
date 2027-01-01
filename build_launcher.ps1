@@ -21,7 +21,7 @@ $outExe = "$dist\LigaDosBabacas_Launcher.exe"
     /r:System.Web.Extensions.dll `
     /r:System.IO.Compression.dll `
     /r:System.IO.Compression.FileSystem.dll `
-    "$root\Launcher.cs"
+    "$root\Launcher.cs" "$root\Delta.cs"
 
 if ($LASTEXITCODE -ne 0) { throw "Falha na compilacao do launcher (exit $LASTEXITCODE)" }
 Copy-Item "$root\launcher_config.json" "$dist\launcher_config.json" -Force

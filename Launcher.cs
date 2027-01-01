@@ -30,7 +30,12 @@ namespace LigaDosBabacasLauncher
                 if (args[i] == "--screenshot" && i + 1 < args.Length)
                     shotPath = args[i + 1];
             }
-            Application.Run(new LauncherForm(shotPath));
+            bool first;
+            using (var guard = new Mutex(true, @"Local\LigaDosBabacas.Update", out first))
+            {
+                if (!first) { MessageBox.Show("O launcher já está aberto.", "Liga dos Babacas"); return; }
+                Application.Run(new LauncherForm(shotPath));
+            }
         }
     }
 
@@ -63,6 +68,9 @@ namespace LigaDosBabacasLauncher
         public string data_sha256 = "";
         public string base_data_sha256 = "";
         public string patch_sha256 = "";
+        public string pck_sha256 = "";
+        public long pck_size, patch_size;
+        public DeltaInfo[] deltas;
         public string launcher_version = "1.1.1";
         public string launcher_asset = "LigaDosBabacas_Launcher.exe";
     }
@@ -165,7 +173,7 @@ namespace LigaDosBabacasLauncher
 
     internal class LauncherForm : Form
     {
-        private const string LAUNCHER_VERSION = "1.1.1";
+        private const string LAUNCHER_VERSION = "1.2.0";
         private readonly string _baseDir;
         private readonly string _gameDir;
         private readonly string _cfgPath;
@@ -186,6 +194,72 @@ namespace LigaDosBabacasLauncher
         private Label _lblStatus;
         private Label _lblPct;
         private TextBox _txtNotes;
+        private Label _transfer, _saving;
+        private DeltaInfo PlannedDelta()
+        {
+            if (_remoteManifest.deltas == null || string.IsNullOrEmpty(_remoteManifest.pck_sha256)) return null;
+            foreach (var d in _remoteManifest.deltas)
+                if (d.from == _installed.version && d.asset == "delta-" + d.from + ".gz"
+                    && Path.GetFileName(d.asset) == d.asset && d.bytes > 0 && d.bytes < _remoteManifest.patch_size)
+                    return d;
+            return null;
+        }
+
+        private static string SizeText(long bytes)
+        {
+            return bytes < 1048576 ? (bytes / 1024.0).ToString("0.0") + " KB" : (bytes / 1048576.0).ToString("0.0") + " MB";
+        }
+
+        private void ShowPlan(DeltaInfo d)
+        {
+            _transfer.Text = d == null ? "Pacote completo" : SizeText(d.bytes);
+            _saving.Text = d == null ? "Patch  •  " + SizeText(_remoteManifest.patch_size)
+                : "Economia de " + SizeText(_remoteManifest.patch_size - d.bytes);
+        }
+
+        private async Task InstallPatch(string tmpDir, string patchFile, bool incremental, CancellationToken ct)
+        {
+            var d = incremental ? PlannedDelta() : null;
+            string url = _remoteAssets[_remoteManifest.patch_asset];
+            string ready = Path.Combine(tmpDir, "ready.pck");
+            bool built = false;
+            if (d != null && await Task.Run(() => PatchDelta.Matches(patchFile, d.source_sha256)))
+            {
+                try
+                {
+                    string delta = Path.Combine(tmpDir, "delta.gz");
+                    await DownloadFileAsync(new Uri(new Uri(url), d.asset).AbsoluteUri, delta, "Atualização incremental", ct);
+                    _lblStatus.Text = "Reutilizando arquivos locais e verificando integridade…";
+                    await Task.Run(() => {
+                        if (!PatchDelta.Matches(delta, d.sha256)) throw new InvalidDataException();
+                        PatchDelta.Build(patchFile, delta, ready, _remoteManifest.pck_size, _remoteManifest.pck_sha256);
+                    });
+                    built = true;
+                }
+                catch (Exception ex)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    Debug.WriteLine(ex);
+                }
+            }
+            if (!built)
+            {
+                ShowPlan(null);
+                string zip = Path.Combine(tmpDir, "patch.zip");
+                await DownloadFileAsync(url, zip, "Pacote completo", ct);
+                VerifySha256(zip, _remoteManifest.patch_sha256);
+                string folder = Path.Combine(tmpDir, "full");
+                await Task.Run(() => ExtractZipOverwrite(zip, folder));
+                ready = Path.Combine(folder, "patches", "patch.pck");
+                VerifySha256(ready, _remoteManifest.pck_sha256);
+                string notes = Path.Combine(folder, "LEIA-ME_COMO_JOGAR_ONLINE.txt");
+                if (File.Exists(notes)) File.Copy(notes, Path.Combine(_gameDir, Path.GetFileName(notes)), true);
+            }
+            ct.ThrowIfCancellationRequested();
+            Directory.CreateDirectory(Path.GetDirectoryName(patchFile));
+            if (File.Exists(patchFile)) File.Replace(ready, patchFile, null);
+            else File.Move(ready, patchFile);
+        }
         private HextechProgressBar _bar;
         private HextechButton _btnPlay;
         private HextechButton _btnCheck;
@@ -298,7 +372,7 @@ namespace LigaDosBabacasLauncher
                 Text = "LIGA DOS BABACAS",
                 ForeColor = Color.FromArgb(242, 212, 134),
                 BackColor = Color.Transparent,
-                Font = new Font("Georgia", 24f, FontStyle.Bold),
+                Font = new Font("Segoe UI", 23f, FontStyle.Bold),
                 AutoSize = true,
                 Location = new Point(28, 18)
             };
@@ -306,7 +380,7 @@ namespace LigaDosBabacasLauncher
 
             var lblSub = new Label
             {
-                Text = "MONO3D ONLINE  •  3V3 MOBA  •  LAUNCHER v" + LAUNCHER_VERSION,
+                Text = "ARENA ONLINE     /     LAUNCHER  " + LAUNCHER_VERSION,
                 ForeColor = Color.FromArgb(142, 162, 188),
                 BackColor = Color.Transparent,
                 Font = new Font("Segoe UI", 9f, FontStyle.Bold),
@@ -340,7 +414,7 @@ namespace LigaDosBabacasLauncher
 
             var lblNotesHdr = new Label
             {
-                Text = "NOTAS DA VERSÃO / ATUALIZAÇÕES (GITHUB RELEASES)",
+                Text = "NOVIDADES DA VERSÃO",
                 ForeColor = Color.FromArgb(200, 155, 60),
                 BackColor = Color.Transparent,
                 Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
@@ -354,15 +428,28 @@ namespace LigaDosBabacasLauncher
                 Multiline = true,
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
-                BorderStyle = BorderStyle.FixedSingle,
+                BorderStyle = BorderStyle.None,
                 BackColor = Color.FromArgb(13, 21, 35),
                 ForeColor = Color.FromArgb(216, 224, 236),
                 Font = new Font("Segoe UI", 10f),
-                Location = new Point(30, 144),
-                Size = new Size(Width - 60, 198),
+                Location = new Point(44, 154),
+                Size = new Size(458, 180),
                 Text = "Conectando ao GitHub para buscar a versão mais recente..."
             };
             Controls.Add(_txtNotes);
+            var panelColor = Color.FromArgb(12, 38, 49);
+            Controls.Add(new Label { Text="DOWNLOAD DO PATCH", Location=new Point(546, 164), Size=new Size(190, 23),
+                ForeColor=Color.FromArgb(109, 220, 215), BackColor=panelColor, Font=new Font("Segoe UI",9f,FontStyle.Bold) });
+            _transfer = new Label {Text="Consultando", Location=new Point(544, 195), Size=new Size(200, 40),
+                Font=new Font("Segoe UI",15f,FontStyle.Bold), ForeColor=Color.White, BackColor=panelColor };
+            _saving = new Label {Text="Verificando versão", Location=new Point(546, 240), Size=new Size(192, 45),
+                Font=new Font("Segoe UI",10f), ForeColor=Color.FromArgb(193,221,229), BackColor=panelColor };
+            Controls.Add(_transfer);
+            Controls.Add(_saving);
+            var history = new LinkLabel { Text="Histórico de versões  ↗", Location=new Point(546, 300), AutoSize=true,
+                LinkColor=Color.FromArgb(244,208,131), BackColor=panelColor, Font=new Font("Segoe UI",10f) };
+            history.LinkClicked += (sender,args) => Process.Start("https://github.com/nicolasx705-dev/liga-dos-babacas/releases");
+            Controls.Add(history);
 
             _lblStatus = new Label
             {
@@ -461,6 +548,7 @@ namespace LigaDosBabacasLauncher
                     _bar.Value = 1f;
                     _btnPlay.Text = "JOGAR";
                     _btnPlay.Enabled = true;
+                    _transfer.Text = "8,4 KB"; _saving.Text = "Economia de 102,7 MB";
                     Refresh();
                     await Task.Delay(250);
                     using (var bmp = new Bitmap(Width, Height))
@@ -480,13 +568,16 @@ namespace LigaDosBabacasLauncher
             base.OnPaint(e);
             var g = e.Graphics;
             var full = new Rectangle(0, 0, Width, Height);
-            using (var br = new LinearGradientBrush(full, Color.FromArgb(14, 24, 42), Color.FromArgb(6, 10, 18), LinearGradientMode.Vertical))
+            using (var br = new LinearGradientBrush(full, Color.FromArgb(17, 48, 63), Color.FromArgb(5, 10, 22), LinearGradientMode.ForwardDiagonal))
                 g.FillRectangle(br, full);
 
             // Subtle gold divider under header
             using (var pen = new Pen(Color.FromArgb(110, 200, 155, 60), 1f))
                 g.DrawLine(pen, 28, 114, Width - 28, 114);
 
+            using (var ink = new SolidBrush(Color.FromArgb(13,21,35))) g.FillRectangle(ink,30,144,486,198);
+            using (var sea = new SolidBrush(Color.FromArgb(12,38,49))) g.FillRectangle(sea,528,144,222,198);
+            using (var accent = new Pen(Color.FromArgb(71,208,195),2)) g.DrawLine(accent,528,145,749,145);
             // Outer gold frame
             using (var frame = new Pen(Color.FromArgb(200, 155, 60), 2f))
                 g.DrawRectangle(frame, 1, 1, Width - 2, Height - 2);
@@ -535,7 +626,7 @@ namespace LigaDosBabacasLauncher
                 {
                     try
                     {
-                        string directUrl = "https://github.com/" + _cfg.repo + "/releases/latest/download/release_manifest.json";
+                        string directUrl = "https://github.com/" + _cfg.repo + "/releases/latest/download/release_manifest.json?t=" + DateTime.UtcNow.Ticks;
                         string mraw = (await _http.GetStringAsync(directUrl)).TrimStart('\uFEFF');
                         _remoteManifest = _json.Deserialize<ReleaseManifest>(mraw);
                         if (_remoteManifest != null && !string.IsNullOrEmpty(_remoteManifest.version))
@@ -600,6 +691,9 @@ namespace LigaDosBabacasLauncher
                 string notes = !string.IsNullOrWhiteSpace(_remoteManifest.changelog) ? _remoteManifest.changelog : _remoteBody;
                 if (string.IsNullOrWhiteSpace(notes))
                     notes = "Versão " + _remoteManifest.version + " disponível no GitHub Releases.";
+                _transfer.Text = "Em dia";
+                _saving.Text = "Sem download pendente";
+                if (!HasGameFiles()) ShowPlan(null);
                 _txtNotes.Text = notes.Replace("\r\n", "\n").Replace("\n", "\r\n");
 
                 string curVer = HasGameFiles() ? _installed.version : "";
@@ -609,6 +703,8 @@ namespace LigaDosBabacasLauncher
                 _needsInstall = !HasGameFiles();
                 _needsUpdate = !_needsInstall && !string.Equals(curVer, _remoteManifest.version, StringComparison.OrdinalIgnoreCase);
 
+                if (!_needsInstall && !_needsUpdate && !string.IsNullOrEmpty(_remoteManifest.pck_sha256))
+                    _needsUpdate = !await Task.Run(() => PatchDelta.Matches(Path.Combine(_gameDir, "patches", "patch.pck"), _remoteManifest.pck_sha256));
                 if (_needsInstall)
                 {
                     SetBadge("PRONTO P/ INSTALAR", Color.FromArgb(242, 212, 134), Color.FromArgb(48, 38, 16));
@@ -625,6 +721,8 @@ namespace LigaDosBabacasLauncher
                         && _remoteAssets.ContainsKey(_remoteManifest.patch_asset)
                         && string.Equals(_installed.base_version, targetBase, StringComparison.OrdinalIgnoreCase)
                         && string.Equals(_installed.runtime_version, _remoteManifest.runtime_version, StringComparison.OrdinalIgnoreCase);
+                    ShowPlan(isFastPatch ? PlannedDelta() : null);
+                    isFastPatch = isFastPatch && PlannedDelta() != null;
                     SetBadge(isFastPatch ? "PATCH RÁPIDO!" : "ATUALIZAÇÃO NOVA!", Color.FromArgb(52, 214, 232), Color.FromArgb(14, 42, 58));
                     _lblStatus.Text = isFastPatch
                         ? ("Patch leve disponível (" + _remoteManifest.version + ") — baixa só o que mudou!")
@@ -701,7 +799,7 @@ namespace LigaDosBabacasLauncher
             SetBusy(true);
             _cts = new CancellationTokenSource();
             var ct = _cts.Token;
-            string tmpDir = Path.Combine(_baseDir, "_update_tmp");
+            string tmpDir = Path.Combine(_baseDir, "_update_tmp", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tmpDir);
             Directory.CreateDirectory(_gameDir);
 
@@ -784,14 +882,7 @@ namespace LigaDosBabacasLauncher
 
                     if (hasPatch)
                     {
-                        string patchZip = Path.Combine(tmpDir, _remoteManifest.patch_asset);
-                        await DownloadFileAsync(_remoteAssets[_remoteManifest.patch_asset], patchZip, "Baixando patch " + _remoteManifest.version, ct);
-                        VerifySha256(patchZip, _remoteManifest.patch_sha256);
-                        _lblStatus.Text = "Aplicando patch delta...";
-                        _bar.Value = 0.98f;
-                        _lblPct.Text = "98%";
-                        await Task.Run(() => ExtractZipOverwrite(patchZip, _gameDir));
-                        File.Delete(patchZip);
+                        await InstallPatch(tmpDir, patchFile, !needBase && !needRuntime, ct);
                     }
                     else if (File.Exists(patchFile))
                     {

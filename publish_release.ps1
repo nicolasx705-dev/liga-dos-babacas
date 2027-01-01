@@ -17,7 +17,7 @@ $baseStateDir = "$launcherRoot\patch_base"
 $baseHashesPath = "$baseStateDir\base_hashes.json"
 $baseMetaPath = "$baseStateDir\base_meta.json"
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-$launcherVersion = "1.1.1"
+$launcherVersion = "1.2.0"
 
 if ($Repo -eq "" -and (Test-Path $cfgPath)) {
     $cfg = (Get-Content $cfgPath -Raw).TrimStart([char]0xFEFF) | ConvertFrom-Json
@@ -223,10 +223,13 @@ else {
     $manifestPath = "$stage\release_manifest.json"
     [System.IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json), $utf8NoBom)
 
+    & node "$launcherRoot\make_delta.cjs" $stage
+    if ($LASTEXITCODE) { throw "Falha ao gerar incrementais" }
+    $increments = @(Get-ChildItem $stage -Filter 'delta-*.gz' | ForEach-Object { $_.FullName })
     Write-Host "=== 4. Publicando PATCH DELTA $tag ($patchKB KB) no GitHub ($Repo) ==="
     & gh release create $tag `
         $manifestPath `
-        $patchZip `
+        $patchZip @increments `
         "$launcherRoot\dist\LigaDosBabacas_Launcher.exe" `
         "$launcherRoot\dist\launcher_config.json" `
         --repo $Repo `
